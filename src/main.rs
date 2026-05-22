@@ -1,24 +1,24 @@
 use sha2::{Sha256, Digest};
 use std::time::{SystemTime, UNIX_EPOCH};
-use secp256k1::{Secp256k1, SecretKey, PublicKey, Message, ecdsa::Signature};
-use rand::thread_rng;
+use secp256k1::{Secp256k1, SecretKey, PublicKey, Message, ecdsa::Signature, Scalar};
+use rand::{thread_rng, RngCore};
 use serde::{Serialize, Deserialize};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Transaction {
     sender: PublicKey,
-    recipient: PublicKey,
+    recipient: PublicKey, 
+    ephemeral_pub_key: PublicKey, 
     amount: u64,
     signature: Option<Signature>,
 }
 
 impl Transaction {
-    fn new(sender: PublicKey, recipient: PublicKey, amount: u64) -> Self {
+    fn new(sender: PublicKey, recipient: PublicKey, ephemeral_pub_key: PublicKey, amount: u64) -> Self {
         Transaction {
             sender,
             recipient,
+            ephemeral_pub_key,
             amount,
             signature: None,
         }
@@ -26,7 +26,7 @@ impl Transaction {
 
     fn sign(&mut self, secret_key: &SecretKey) {
         let secp = Secp256k1::new();
-        let message_str = format!("{}{}{}", self.sender, self.recipient, self.amount);
+        let message_str = format!("{}{}{}{}", self.sender, self.recipient, self.ephemeral_pub_key, self.amount);
         let mut hasher = Sha256::new();
         hasher.update(message_str.as_bytes());
         let hash = hasher.finalize();
@@ -47,6 +47,33 @@ impl Wallet {
         let secp = Secp256k1::new();
         let (secret_key, public_key) = secp.generate_keypair(&mut thread_rng());
         Wallet { secret_key, public_key }
+    }
+
+    fn generate_stealth_address(&self, bob_pub_key: &PublicKey) -> (PublicKey, PublicKey) {
+        let secp = Secp256k1::new();
+        let mut rng = thread_rng();
+        let mut r_bytes = [0u8; 32];
+        rng.fill_bytes(&mut r_bytes);
+        
+        let r_key = SecretKey::from_slice(&r_bytes).unwrap();
+        let r_pub = PublicKey::from_secret_key(&secp, &r_key);
+        
+        // s = r * Bob_PubKey
+        let shared_secret = bob_pub_key.mul_tweak(&secp, &Scalar::from(r_key).into()).unwrap();
+        
+        let stealth_pub_key = shared_secret.combine(&bob_pub_key).unwrap();
+        
+        (stealth_pub_key, r_pub)
+    }
+
+    fn scan_stealth_address(&self, tx: &Transaction) -> bool {
+        let secp = Secp256k1::new();
+        // s = Bob_PrivKey * Ephemeral_Pub_Key
+        let shared_secret = tx.ephemeral_pub_key.mul_tweak(&secp, &Scalar::from(self.secret_key).into()).unwrap();
+        
+        let expected_stealth_pub_key = shared_secret.combine(&self.public_key).unwrap();
+        
+        expected_stealth_pub_key == tx.recipient
     }
 }
 
@@ -96,47 +123,18 @@ impl Block {
     }
 }
 
-async fn start_server(addr: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let listener = TcpListener::bind(addr).await?;
-    println!("Node listening on {}", addr);
-
-    loop {
-        let (mut socket, _) = listener.accept().await?;
-        tokio::spawn(async move {
-            let mut buf = [0; 1024];
-            if let Ok(n) = socket.read(&mut buf).await {
-                if n > 0 {
-                    let msg = String::from_utf8_lossy(&buf[..n]);
-                    println!("Received: {}", msg);
-                    let _ = socket.write_all(b"Block received").await;
-                }
-            }
-        });
-    }
-}
-
-async fn send_block(addr: &str, block: &Block) -> Result<(), Box<dyn std::error::Error>> {
-    let mut stream = TcpStream::connect(addr).await?;
-    let serialized = serde_json::to_string(block)?;
-    stream.write_all(serialized.as_bytes()).await?;
-    println!("Sent block to {}", addr);
-    Ok(())
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().collect();
+    let wallet_a = Wallet::new();
+    let wallet_b = Wallet::new();
+
+    let (stealth_addr, ephemeral_pub_key) = wallet_a.generate_stealth_address(&wallet_b.public_key);
     
-    // จำลองการรัน Node (ถ้ามี argument จะเป็น Client ถ้าไม่มีจะเป็น Server)
-    if args.len() > 1 && args[1] == "client" {
-        let wallet_a = Wallet::new();
-        let mut tx = Transaction::new(wallet_a.public_key, wallet_a.public_key, 10);
-        let mut block = Block::new(1, vec![tx], "prev_hash".to_string());
-        
-        send_block("127.0.0.1:8080", &block).await?;
-    } else {
-        start_server("127.0.0.1:8080").await?;
-    }
+    let mut tx = Transaction::new(wallet_a.public_key, stealth_addr, ephemeral_pub_key, 50);
+    tx.sign(&wallet_a.secret_key);
+    
+    let is_mine = wallet_b.scan_stealth_address(&tx);
+    println!("Is transaction mine? {}", is_mine);
 
     Ok(())
 }
