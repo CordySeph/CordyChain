@@ -8,7 +8,9 @@
 3.  **Consensus:** กลไก Proof-of-Work (PoW) ง่ายๆ เพื่อการทำเหมือง (Mining)
 4.  **P2P Networking:** รองรับการสื่อสารข้อมูลบล็อกระหว่างโหนดผ่าน TCP
 5.  **Privacy (Stealth Addresses):** ปกปิดผู้รับในธุรกรรม
-6.  **Confidential Transactions (Basic):** ใช้ Pedersen Commitment เพื่อปกปิดยอดเงิน
+6.  **Confidential Transactions:** รองรับการเปรียบเทียบระหว่าง:
+    *   **Transparent Transaction:** แสดงจำนวนเงินตรงๆ (เพื่อความโปร่งใส)
+    *   **Confidential Transaction:** ใช้ Pedersen Commitment เพื่อปกปิดจำนวนเงิน (เพื่อความเป็นส่วนตัว)
 
 ## วิธีการใช้งาน
 
@@ -32,6 +34,11 @@ cd crypto-project
 cargo run -- client
 ```
 *โหนดจะสร้างธุรกรรมและส่งข้อมูลบล็อกไปยัง Server*
+
+### 3. การเปรียบเทียบประเภทธุรกรรม
+ใน `src/main.rs` คุณสามารถรันโปรแกรมเพื่อดูความแตกต่างระหว่าง:
+*   `Transparent Transaction` (แสดงยอดเงินชัดเจน)
+*   `Confidential Transaction` (แสดงเป็น Commitment ที่ปิดบังข้อมูล)
 
 ---
 *หมายเหตุ: โปรเจกต์นี้มีไว้เพื่อการศึกษาเท่านั้น ห้ามใช้จัดการทรัพย์สินจริง*
